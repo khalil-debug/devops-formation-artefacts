@@ -1,0 +1,91 @@
+---
+# 30-k3s.yml — Cluster k3s : 1 server (210) + 2 agents (211,212)
+# J4/J6. Conserve Traefik (Ingress) et ServiceLB integres a k3s.
+# Recupere le kubeconfig + installe kubectl/Helm sur le bastion.
+
+- name: Installer k3s server (control-plane)
+  hosts: k8s_server
+  become: true
+  tasks:
+    - name: Installer k3s server
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="server --write-kubeconfig-mode 644 --tls-san 192.168.222.210 --node-ip 192.168.222.210" sh -
+      args:
+        creates: /usr/local/bin/k3s
+
+    - name: Attendre le node-token
+      ansible.builtin.wait_for:
+        path: /var/lib/rancher/k3s/server/node-token
+        timeout: 120
+
+    - name: Lire le node-token
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/node-token
+      register: tok
+
+    - name: Publier le token comme fact
+      ansible.builtin.set_fact:
+        k3s_node_token: "{{ tok.content | b64decode | trim }}"
+
+    - name: Attendre que l'API soit prete
+      ansible.builtin.command: k3s kubectl get --raw=/readyz
+      register: rdy
+      retries: 20
+      delay: 6
+      until: rdy.rc == 0
+      changed_when: false
+
+- name: Installer k3s agents (workers)
+  hosts: k8s_agents
+  become: true
+  vars:
+    server_url: "https://192.168.222.210:6443"
+    node_token: "{{ hostvars['192.168.222.210']['k3s_node_token'] }}"
+  tasks:
+    - name: Installer k3s agent et rejoindre le cluster
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | K3S_URL={{ server_url }} K3S_TOKEN={{ node_token }} sh -
+      args:
+        creates: /usr/local/bin/k3s
+
+- name: Distribuer le kubeconfig sur le bastion
+  hosts: k8s_server
+  become: true
+  tasks:
+    - name: Lire le kubeconfig du server
+      ansible.builtin.slurp:
+        src: /etc/rancher/k3s/k3s.yaml
+      register: kc
+
+    - name: Creer ~/.kube sur le bastion
+      ansible.builtin.file:
+        path: /home/devops/.kube
+        state: directory
+        mode: "0700"
+        owner: devops
+      delegate_to: 192.168.222.200
+      become: false
+
+    - name: Ecrire le kubeconfig (URL serveur reecrite) sur le bastion
+      ansible.builtin.copy:
+        content: "{{ kc.content | b64decode | replace('127.0.0.1', '192.168.222.210') }}"
+        dest: /home/devops/.kube/config
+        mode: "0600"
+      delegate_to: 192.168.222.200
+      become: false
+
+- name: Outils Kubernetes sur le bastion
+  hosts: bastion
+  become: true
+  tasks:
+    - name: Installer kubectl (binaire officiel)
+      ansible.builtin.shell: |
+        curl -sLO "https://dl.k8s.io/release/$(curl -sL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+        install -m 0755 kubectl /usr/local/bin/kubectl && rm -f kubectl
+      args:
+        creates: /usr/local/bin/kubectl
+
+    - name: Installer Helm 3
+      ansible.builtin.shell: curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+      args:
+        creates: /usr/local/bin/helm

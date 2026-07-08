@@ -1,0 +1,30 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: notes-api-slo
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: notes-api.slo
+      rules:
+        # SLI : taux d'erreurs HTTP 5xx
+        - alert: NotesApiHighErrorRate
+          expr: |
+            sum(rate(http_requests_total{status=~"5.."}[5m]))
+            /
+            sum(rate(http_requests_total[5m])) > 0.005
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Taux d'erreurs > 0,5% (SLO 99,5% non tenu)"
+            description: "L'API notes dépasse le budget d'erreur sur 5 min."
+
+        - alert: NotesApiDown
+          expr: up{job="notes-api"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "L'API notes est injoignable"

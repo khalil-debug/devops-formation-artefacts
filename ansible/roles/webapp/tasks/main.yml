@@ -1,0 +1,21 @@
+# Rôle webapp — tâches (Lab 39)
+- name: Installer Docker
+  ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+  args:
+    creates: /usr/bin/docker
+
+- name: Déposer le fichier d'environnement (depuis un template + secret Vault)
+  ansible.builtin.template:
+    src: app.env.j2
+    dest: /opt/devops-notes/app.env
+    mode: "0600"
+
+- name: Lancer l'application
+  community.docker.docker_container:
+    name: notes-api
+    image: "{{ app_image }}"
+    state: started
+    restart_policy: unless-stopped
+    env_file: /opt/devops-notes/app.env
+    ports:
+      - "3000:3000"

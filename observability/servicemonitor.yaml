@@ -1,0 +1,14 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: notes-api
+  labels:
+    release: kps          # doit matcher le selector du kube-prometheus-stack
+spec:
+  selector:
+    matchLabels:
+      app: notes-api
+  endpoints:
+    - port: http          # nommer le port du Service "http" (3000)
+      path: /metrics
+      interval: 15s

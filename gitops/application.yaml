@@ -1,0 +1,26 @@
+# Application ArgoCD — GitOps du fil rouge (Lab 49)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devops-notes
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: http://192.168.222.100/formation/devops-notes.git   # GitLab (VM 100)
+    targetRevision: main
+    path: artefacts/helm
+    helm:
+      values: |
+        replicaCount: 2
+        image:
+          tag: "1.0"
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: notes
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

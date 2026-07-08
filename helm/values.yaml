@@ -1,0 +1,28 @@
+# Valeurs par défaut du chart devops-notes
+replicaCount: 2
+
+image:
+  repository: 192.168.222.100/devops-notes/api
+  tag: "1.0"
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 3000
+
+ingress:
+  enabled: true
+  host: notes.local
+
+config:
+  APP_ENV: prod
+  DB_HOST: notes-db
+  DB_USER: notes
+  DB_NAME: notesdb
+
+secret:
+  DB_PASSWORD: notes   # à surcharger : --set secret.DB_PASSWORD=... ou via Vault
+
+resources:
+  requests: { cpu: 100m, memory: 128Mi }
+  limits:   { cpu: 500m, memory: 256Mi }

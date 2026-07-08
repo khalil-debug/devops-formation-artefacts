@@ -1,0 +1,33 @@
+# Playbook Ansible — installe Docker et déploie l'app fil rouge (Lab 38)
+- name: Configurer les serveurs applicatifs
+  hosts: web
+  become: true
+  tasks:
+    - name: Installer les paquets de base
+      ansible.builtin.package:
+        name:
+          - ca-certificates
+          - curl
+        state: present
+
+    - name: Installer Docker (script officiel, idempotent via creates)
+      ansible.builtin.shell: curl -fsSL https://get.docker.com | sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Démarrer et activer Docker
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Déployer le conteneur de l'API
+      community.docker.docker_container:
+        name: notes-api
+        image: "192.168.222.100/devops-notes/api:1.0"
+        state: started
+        restart_policy: unless-stopped
+        ports:
+          - "3000:3000"
+        env:
+          DB_HOST: "192.168.222.109"

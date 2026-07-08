@@ -1,0 +1,41 @@
+# Étapes DevSecOps à insérer dans le pipeline (Lab 47) — GitHub Actions
+name: DevSecOps
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: 192.168.222.100/devops-notes/api:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Audit des dépendances (npm)
+        run: npm audit --audit-level=high || true
+        working-directory: api
+
+      - name: Build de l'image
+        run: docker build -t "$IMAGE" ./api
+
+      - name: Scan d'image Trivy (bloque sur CRITICAL)
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ${{ env.IMAGE }}
+          severity: CRITICAL
+          exit-code: '1'
+
+      - name: Générer le SBOM (CycloneDX)
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}
+          format: cyclonedx
+          output: sbom.json
+
+      - name: Publier le SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.json

@@ -1,0 +1,10 @@
+# Inventaire Ansible — cibles App (VM 106-108)
+[web]
+192.168.222.106
+192.168.222.107
+192.168.222.108
+
+[web:vars]
+ansible_user=user
+ansible_ssh_private_key_file=~/.ssh/lab_key
+ansible_python_interpreter=/usr/bin/python3

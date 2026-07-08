@@ -1,0 +1,226 @@
+---
+# 40-iac-stack.yml — J5 : Vault + MinIO sur fdo-vault (230) + Terraform sur bastion (200)
+# Vault : storage fichier, HTTP (labo), init+unseal idempotents (1 part / seuil 1).
+# MinIO : backend S3 pour l'etat Terraform (bucket tfstate).
+
+- name: Installer HashiCorp Vault
+  hosts: vault
+  become: true
+  vars:
+    vault_addr: "http://127.0.0.1:8200"
+  tasks:
+    - name: Cle GPG HashiCorp
+      ansible.builtin.shell: |
+        curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+      args:
+        creates: /usr/share/keyrings/hashicorp-archive-keyring.gpg
+
+    - name: Depot HashiCorp
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main"
+        filename: hashicorp
+        state: present
+
+    - name: Installer vault
+      ansible.builtin.apt:
+        name: vault
+        state: present
+        update_cache: true
+
+    - name: Repertoire de donnees Vault
+      ansible.builtin.file:
+        path: /opt/vault/data
+        state: directory
+        owner: vault
+        group: vault
+        mode: "0750"
+
+    - name: Configuration Vault (HTTP, storage fichier)
+      ansible.builtin.copy:
+        dest: /etc/vault.d/vault.hcl
+        content: |
+          ui = true
+          disable_mlock = true
+          storage "file" {
+            path = "/opt/vault/data"
+          }
+          listener "tcp" {
+            address     = "0.0.0.0:8200"
+            tls_disable = 1
+          }
+          api_addr = "http://192.168.222.230:8200"
+        owner: vault
+        group: vault
+        mode: "0640"
+      notify: restart vault
+
+    - name: Activer et demarrer Vault
+      ansible.builtin.systemd:
+        name: vault
+        state: started
+        enabled: true
+
+    - name: Forcer le redemarrage si conf modifiee
+      ansible.builtin.meta: flush_handlers
+
+    - name: Attendre l'ecoute sur 8200
+      ansible.builtin.wait_for:
+        port: 8200
+        timeout: 60
+
+    - name: Initialiser Vault si necessaire
+      ansible.builtin.shell: |
+        export VAULT_ADDR={{ vault_addr }}
+        if vault status -format=json | grep -q '"initialized": true'; then
+          echo ALREADY_INITIALIZED
+        else
+          vault operator init -key-shares=1 -key-threshold=1 -format=json > /opt/vault/init.json
+          chmod 600 /opt/vault/init.json
+          echo INIT_DONE
+        fi
+      register: vinit
+      changed_when: "'INIT_DONE' in vinit.stdout"
+
+    - name: Desceller Vault si scelle
+      ansible.builtin.shell: |
+        export VAULT_ADDR={{ vault_addr }}
+        SEALED=$(vault status -format=json | python3 -c 'import sys,json;print(json.load(sys.stdin)["sealed"])')
+        if [ "$SEALED" = "True" ]; then
+          KEY=$(python3 -c 'import json;print(json.load(open("/opt/vault/init.json"))["unseal_keys_b64"][0])')
+          vault operator unseal "$KEY" >/dev/null
+          echo UNSEALED
+        else
+          echo ALREADY_UNSEALED
+        fi
+      register: vunseal
+      changed_when: "'UNSEALED' == vunseal.stdout_lines[-1]"
+
+    - name: Recuperer init.json sur le bastion
+      ansible.builtin.fetch:
+        src: /opt/vault/init.json
+        dest: /home/devops/fdo/vault-init.json
+        flat: true
+      delegate_to: 192.168.222.230
+
+  handlers:
+    - name: restart vault
+      ansible.builtin.systemd:
+        name: vault
+        state: restarted
+
+- name: Installer MinIO (backend etat Terraform)
+  hosts: vault
+  become: true
+  vars:
+    minio_root_user: "minioadmin"
+    minio_root_password: "Mn7xQ2pVtR9wKp"
+  tasks:
+    - name: Utilisateur systeme minio-user
+      ansible.builtin.user:
+        name: minio-user
+        system: true
+        shell: /usr/sbin/nologin
+        create_home: false
+
+    - name: Repertoire de donnees MinIO
+      ansible.builtin.file:
+        path: /mnt/minio-data
+        state: directory
+        owner: minio-user
+        group: minio-user
+        mode: "0750"
+
+    - name: Telecharger le binaire MinIO
+      ansible.builtin.get_url:
+        url: https://dl.min.io/server/minio/release/linux-amd64/minio
+        dest: /usr/local/bin/minio
+        mode: "0755"
+
+    - name: Telecharger le client mc
+      ansible.builtin.get_url:
+        url: https://dl.min.io/client/mc/release/linux-amd64/mc
+        dest: /usr/local/bin/mc
+        mode: "0755"
+
+    - name: Variables d'environnement MinIO
+      ansible.builtin.copy:
+        dest: /etc/default/minio
+        content: |
+          MINIO_ROOT_USER={{ minio_root_user }}
+          MINIO_ROOT_PASSWORD={{ minio_root_password }}
+          MINIO_VOLUMES=/mnt/minio-data
+          MINIO_OPTS=--console-address :9001
+        mode: "0640"
+      notify: restart minio
+
+    - name: Unite systemd MinIO
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/minio.service
+        content: |
+          [Unit]
+          Description=MinIO
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          User=minio-user
+          Group=minio-user
+          EnvironmentFile=/etc/default/minio
+          ExecStart=/usr/local/bin/minio server $MINIO_OPTS $MINIO_VOLUMES
+          Restart=always
+          LimitNOFILE=65536
+          [Install]
+          WantedBy=multi-user.target
+        mode: "0644"
+      notify: restart minio
+
+    - name: Recharger systemd, activer et demarrer MinIO
+      ansible.builtin.systemd:
+        name: minio
+        state: started
+        enabled: true
+        daemon_reload: true
+
+    - name: Forcer redemarrage si conf modifiee
+      ansible.builtin.meta: flush_handlers
+
+    - name: Attendre l'API MinIO (9000)
+      ansible.builtin.wait_for:
+        port: 9000
+        timeout: 60
+
+    - name: Creer l'alias mc + bucket tfstate
+      ansible.builtin.shell: |
+        mc alias set local http://127.0.0.1:9000 {{ minio_root_user }} {{ minio_root_password }} >/dev/null
+        mc mb -p local/tfstate 2>/dev/null || true
+        mc ls local
+      register: mcout
+      changed_when: false
+
+  handlers:
+    - name: restart minio
+      ansible.builtin.systemd:
+        name: minio
+        state: restarted
+        daemon_reload: true
+
+- name: Outils IaC sur le bastion (Terraform)
+  hosts: bastion
+  become: true
+  tasks:
+    - name: Cle GPG HashiCorp
+      ansible.builtin.shell: |
+        curl -fsSL https://apt.releases.hashicorp.com/gpg | gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+      args:
+        creates: /usr/share/keyrings/hashicorp-archive-keyring.gpg
+
+    - name: Depot HashiCorp
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com noble main"
+        filename: hashicorp
+        state: present
+
+    - name: Installer Terraform
+      ansible.builtin.apt:
+        name: terraform
+        state: present
+        update_cache: true

@@ -1,0 +1,49 @@
+---
+# 00-bootstrap.yml — Bootstrap commun de toutes les VM fdo-*
+# Usage : ansible-playbook -i inventory.ini 00-bootstrap.yml
+# Idempotent. Execute apres provisionnement des VM (clone cloud-init).
+
+- name: Bootstrap commun (toutes les VM fdo)
+  hosts: all
+  become: true
+  vars:
+    base_packages:
+      - qemu-guest-agent
+      - ca-certificates
+      - curl
+      - gnupg
+      - vim
+      - htop
+      - git
+      - unzip
+      - python3-pip
+      - jq
+  tasks:
+    - name: Mettre a jour le cache APT
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Installer les paquets de base
+      ansible.builtin.apt:
+        name: "{{ base_packages }}"
+        state: present
+
+    - name: Activer et demarrer qemu-guest-agent
+      ansible.builtin.systemd:
+        name: qemu-guest-agent
+        state: started
+        enabled: true
+
+    - name: Definir le fuseau horaire
+      community.general.timezone:
+        name: Europe/Paris
+
+    - name: Desactiver le swap (prerequis Kubernetes)
+      ansible.builtin.command: swapoff -a
+      changed_when: false
+      when: "'k8s' in group_names"
+
+    - name: Afficher un recapitulatif
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} bootstrap OK — {{ ansible_distribution }} {{ ansible_distribution_version }}"

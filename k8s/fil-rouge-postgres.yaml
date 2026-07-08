@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: notes-db-init
+  namespace: fil-rouge
+data:
+  init.sql: |
+    -- Schéma de la base « notesdb » (projet fil rouge)
+    CREATE TABLE IF NOT EXISTS notes (
+        id          SERIAL PRIMARY KEY,
+        content     TEXT NOT NULL,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    INSERT INTO notes (content) VALUES
+        ('Bienvenue dans la formation DevOps !'),
+        ('Cette note vient de la base PostgreSQL.');
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: notes-db
+  namespace: fil-rouge
+spec:
+  serviceName: notes-db
+  replicas: 1
+  selector:
+    matchLabels: { app: notes-db }
+  template:
+    metadata:
+      labels: { app: notes-db }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_USER, value: notes }
+            - { name: POSTGRES_PASSWORD, value: notes }
+            - { name: POSTGRES_DB, value: notesdb }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "notes", "-d", "notesdb"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: init
+          configMap:
+            name: notes-db-init
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ ReadWriteOnce ]
+        resources:
+          requests: { storage: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: notes-db
+  namespace: fil-rouge
+spec:
+  clusterIP: None
+  selector: { app: notes-db }
+  ports:
+    - port: 5432
+      targetPort: 5432

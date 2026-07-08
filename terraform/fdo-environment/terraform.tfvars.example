@@ -1,0 +1,7 @@
+# Copier en terraform.tfvars et renseigner le token API.
+# Créer le token côté Proxmox (exemple) :
+#   pveum user token add root@pam tf --privsep 0
+# ou, mieux, un utilisateur dédié avec rôle restreint.
+
+pve_api_token       = "root@pam!tf=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+ssh_public_key_file = "../../../infra-secrets/fdo_ed25519.pub"

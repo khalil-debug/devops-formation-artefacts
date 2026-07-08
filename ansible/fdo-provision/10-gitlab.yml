@@ -1,0 +1,77 @@
+---
+# 10-gitlab.yml — GitLab CE Omnibus + Container Registry sur fdo-git (201)
+# J2/J3/J6. external_url HTTP (labo). Registry sur port 5050.
+# Reconfigure long (~6-10 min) au premier passage.
+
+- name: Installer GitLab CE + Container Registry
+  hosts: git
+  become: true
+  vars:
+    gitlab_external_url: "http://192.168.222.201"
+    gitlab_registry_url: "http://192.168.222.201:5050"
+    gitlab_root_password: "xR7kPq9Vn2Lf4Wd!"   # doit passer le controle anti-mot-de-passe-faible de GitLab
+  tasks:
+    - name: Dependances de base
+      ansible.builtin.apt:
+        name: [curl, openssh-server, ca-certificates, perl, tzdata]
+        state: present
+        update_cache: true
+
+    - name: Ajouter le depot officiel GitLab CE
+      ansible.builtin.shell: |
+        curl -sS https://packages.gitlab.com/install/repositories/gitlab/gitlab-ce/script.deb.sh | bash
+      args:
+        creates: /etc/apt/sources.list.d/gitlab_gitlab-ce.list
+
+    - name: Installer le paquet gitlab-ce
+      ansible.builtin.apt:
+        name: gitlab-ce
+        state: present
+        update_cache: true
+
+    - name: Generer /etc/gitlab/gitlab.rb (URL, registry, tuning memoire)
+      ansible.builtin.copy:
+        dest: /etc/gitlab/gitlab.rb
+        content: |
+          external_url '{{ gitlab_external_url }}'
+          registry_external_url '{{ gitlab_registry_url }}'
+          gitlab_rails['initial_root_password'] = '{{ gitlab_root_password }}'
+          gitlab_rails['gitlab_shell_ssh_port'] = 22
+          # --- Tuning memoire pour VM 8 Go ---
+          puma['worker_processes'] = 2
+          puma['per_worker_max_memory_mb'] = 1024
+          sidekiq['concurrency'] = 9
+          postgresql['shared_buffers'] = "256MB"
+          prometheus_monitoring['enable'] = false
+          gitlab_rails['gitlab_default_theme'] = 2
+        backup: true
+      register: gitlabrb
+
+    - name: Reconfigurer GitLab (long)
+      ansible.builtin.command: gitlab-ctl reconfigure
+      register: reconf
+      changed_when: "'should be up to date' not in reconf.stdout"
+      when: gitlabrb.changed
+
+    - name: Attendre la disponibilite HTTP de GitLab
+      ansible.builtin.uri:
+        url: "{{ gitlab_external_url }}/users/sign_in"
+        status_code: 200
+      register: gl
+      retries: 30
+      delay: 15
+      until: gl.status == 200
+
+    - name: Compter les utilisateurs (detecter une base non seedee)
+      ansible.builtin.command: gitlab-rails runner "print User.count"
+      register: usercount
+      changed_when: false
+
+    - name: Seeder la base si vide (cree organisation par defaut + admin root)
+      ansible.builtin.command: gitlab-rake db:seed_fu
+      environment:
+        GITLAB_ROOT_PASSWORD: "{{ gitlab_root_password }}"
+        GITLAB_ROOT_EMAIL: "admin@example.com"
+      when: usercount.stdout | trim == "0"
+      register: seedres
+      changed_when: "'Administrator account created' in seedres.stdout"

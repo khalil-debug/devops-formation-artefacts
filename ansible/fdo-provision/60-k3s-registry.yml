@@ -1,0 +1,36 @@
+---
+# 60-k3s-registry.yml — Autoriser le registry GitLab HTTP (insecure) dans k3s/containerd
+# Necessaire pour que les noeuds tirent root/devops-notes (projet public, pull anonyme).
+
+- name: Configurer le registry insecure pour k3s
+  hosts: k8s
+  become: true
+  vars:
+    k3s_service: "{{ 'k3s' if 'k8s_server' in group_names else 'k3s-agent' }}"
+  tasks:
+    - name: S'assurer que /etc/rancher/k3s existe
+      ansible.builtin.file:
+        path: /etc/rancher/k3s
+        state: directory
+        mode: "0755"
+
+    - name: Ecrire /etc/rancher/k3s/registries.yaml
+      ansible.builtin.copy:
+        dest: /etc/rancher/k3s/registries.yaml
+        content: |
+          mirrors:
+            "192.168.222.201:5050":
+              endpoint:
+                - "http://192.168.222.201:5050"
+          configs:
+            "192.168.222.201:5050":
+              tls:
+                insecure_skip_verify: true
+        mode: "0600"
+      register: regcfg
+
+    - name: Redemarrer le service k3s adequat
+      ansible.builtin.systemd:
+        name: "{{ k3s_service }}"
+        state: restarted
+      when: regcfg.changed

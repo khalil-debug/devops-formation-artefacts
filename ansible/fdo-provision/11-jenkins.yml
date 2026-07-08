@@ -1,0 +1,57 @@
+---
+# 11-jenkins.yml — Jenkins LTS + Java 17 sur fdo-jenkins (202)
+# J2. Expose sur http://192.168.222.202:8080
+
+- name: Installer Jenkins LTS
+  hosts: jenkins
+  become: true
+  tasks:
+    - name: Installer Java 21 (OpenJDK) — requis par Jenkins LTS
+      ansible.builtin.apt:
+        name: openjdk-21-jdk
+        state: present
+        update_cache: true
+
+    - name: Definir Java 21 comme JVM par defaut
+      community.general.alternatives:
+        name: java
+        path: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+
+    - name: Ajouter la cle GPG Jenkins (cle courante 2026 ; la 2023 a expire le 2026-03-26)
+      ansible.builtin.get_url:
+        url: https://pkg.jenkins.io/debian-stable/jenkins.io-2026.key
+        dest: /usr/share/keyrings/jenkins-keyring.asc
+        mode: "0644"
+        force: true
+
+    - name: Ajouter le depot Jenkins stable
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/usr/share/keyrings/jenkins-keyring.asc] https://pkg.jenkins.io/debian-stable binary/"
+        filename: jenkins
+        state: present
+
+    - name: Installer Jenkins
+      ansible.builtin.apt:
+        name: jenkins
+        state: present
+        update_cache: true
+
+    - name: Activer et demarrer Jenkins
+      ansible.builtin.systemd:
+        name: jenkins
+        state: started
+        enabled: true
+
+    - name: Attendre l'ouverture du port 8080
+      ansible.builtin.wait_for:
+        port: 8080
+        timeout: 180
+
+    - name: Recuperer le mot de passe admin initial
+      ansible.builtin.command: cat /var/lib/jenkins/secrets/initialAdminPassword
+      register: jenkins_pw
+      changed_when: false
+
+    - name: Afficher le mot de passe admin initial
+      ansible.builtin.debug:
+        msg: "Jenkins initialAdminPassword = {{ jenkins_pw.stdout }}"

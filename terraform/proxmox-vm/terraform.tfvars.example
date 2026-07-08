@@ -1,0 +1,5 @@
+# Copier en terraform.tfvars et renseigner (NE PAS committer le fichier rempli)
+pve_endpoint  = "https://192.168.222.2:8006/"
+pve_api_token = "root@pam!formation=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+pve_node      = "proxmox"
+vm_id         = 199
